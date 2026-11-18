@@ -28,3 +28,23 @@ describe("buildCodexAdditionalContext", () => {
     );
   });
 });
+describe("Codex orchestration context", () => {
+  it("routes subagents native first, delegate_task for the rest", () => {
+    const orchestration = Object.entries(buildCodexAdditionalContext({ model: "gpt-6.1-sol" }))
+      .filter(([key]) => key.startsWith("t3_code_orchestration_"))
+      .map(([, entry]) => entry.value)
+      .join("\n");
+
+    NodeAssert.ok(orchestration.includes("use your native tool when the child uses your provider"));
+    NodeAssert.ok(
+      orchestration.includes("continue one with `t3_thread_send` to its `childThreadId`"),
+    );
+    NodeAssert.ok(
+      orchestration.includes(
+        "Code changes, including fixes for review findings, go to the child that wrote the code.",
+      ),
+    );
+    NodeAssert.ok(orchestration.includes("Keep a reviewer reviewing."));
+    NodeAssert.ok(orchestration.includes("eyes free of earlier rounds"));
+  });
+});
