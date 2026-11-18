@@ -32,8 +32,13 @@ Ordinary coding tasks need no T3 tools.
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
   } Workflow only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
-- Reviews and re-checks: a new \`delegate_task\` by default, with original brief, prior findings and objections.
-- User wants to keep working with a reviewer: \`t3_thread_send\` to the delegate's thread even after it ends. Native: the provider's follow-up tool, if any.
+- Before another \`delegate_task\`, check the children you have, finished ones too. Each round, choose: continue one with \`t3_thread_send\` to its \`childThreadId\`, or start a new \`delegate_task\`. Set \`role\` on each \`delegate_task\`, so later rounds know which child implemented, researched or reviewed.
+- Continue the child whose own output the next step builds on. Tell it what changed since its last turn and what to report.
+  - Code changes, including fixes for review findings, go to the child that wrote the code.
+  - Checking that findings got fixed goes to the reviewer that raised them.
+  - Digging further goes to the child that did the research.
+- Keep a reviewer reviewing. Unless the user asks, never send it changes to the code it reviews; it could then no longer check the fix independently. If you wrote the code, fix it yourself or start a new implementer.
+- Start a new \`delegate_task\` when the round needs eyes free of earlier rounds (a first review, never by the child that wrote the code; a final or fresh-eyes pass; another pass after a reviewer approved), another model or settings, or when the child's context is stale or too full for the next step. Its \`task\` carries the original brief, the findings so far and open objections.
 - Give reviewers in separate worktrees a reachable commit or patch. Remote review of unpushed work: paste the complete local \`git diff --binary\` against their base into the task or follow-up, plus new files and uncommitted edits.
 - Fix small findings yourself. Asked for fewer delegates or none: \`task_cancel\` the extras, no replacements.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
