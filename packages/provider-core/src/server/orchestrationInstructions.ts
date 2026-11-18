@@ -31,10 +31,15 @@ Ordinary coding tasks need no T3 tools.
       : `Use \`delegate_task\` for subagents, including when the child uses your provider and model. Set \`isolation:"worktree"\` for a separate checkout.`
   } Workflow only when asked.
 - Call \`orchestrator_capabilities\` once per thread, before the first \`delegate_task\`. Again only after an error or a user-named provider change. Settings go in \`target.options\`. Provider or model unavailable: say so. Never switch unasked or fall back to native tools, Workflow or CLIs. Never make a child's checkout in the shell or in \`task\`.
-- Start a new \`delegate_task\` by default for reviews and re-checks. Include the original brief, prior findings and objections.
-- If the user wants to keep working with a reviewer, continue the delegate's thread with \`t3_thread_send\` even after the review ends. For native reviewers, use the provider's follow-up tool if available.
+- Before another \`delegate_task\`, check the children you have, finished ones too. Each round, choose: continue one with \`t3_thread_send\` to its \`childThreadId\`, or start a new \`delegate_task\`. Set \`role\` on each \`delegate_task\`, so later rounds know which child implemented, researched or reviewed.
+- Continue the child whose own output the next step builds on. Tell it what changed since its last turn and what to report.
+  - Code changes, including fixes for review findings, go to the child that wrote the code.
+  - Checking that findings got fixed goes to the reviewer that raised them.
+  - Digging further goes to the child that did the research.
+- Keep a reviewer reviewing. Unless the user asks, never send it changes to the code it reviews; it could then no longer check the fix independently. If you wrote the code, fix it yourself or start a new implementer.
+- Start a new \`delegate_task\` when the round needs eyes free of earlier rounds (a first review, never by the child that wrote the code; a final or fresh-eyes pass; another pass after a reviewer approved), another model or settings, or when the child's context is stale or too full for the next step. Its \`task\` carries the original brief, the findings so far and open objections.
 - Give reviewers in separate worktrees a commit they can access or a patch. Before asking a remote reviewer to check unpushed work, run \`git diff --binary\` locally against their base. Include relevant new files and uncommitted edits, then paste the complete patch into the initial task or follow-up.
-- Fix small findings yourself. If the user asks for fewer delegates or none, use \`task_cancel\` to stop the extras without replacing them.
+- Fix small review findings yourself; start no delegate for them. When told to proceed without a delegate, or to run fewer, \`task_cancel\` the extras. Start no replacement.
 - Follow a running delegate's \`next\`. Don't poll it (\`task_status\`, \`sleep\`, watchers, Monitor, ScheduleWakeup). Stop a delegate run you replace or no longer need with \`task_cancel\`, never \`t3_thread_interrupt\` on a \`childThreadId\`.
 - As a subagent or child, do the work yourself. Start no subagents unless your task says to.`,
   `- \`t3_thread_launch\` and \`create_threads\` make new top-level threads, only when the user asks for a new thread. "Subagent", "delegate", and "parallel" never mean one. Worktree thread: set \`workspaceStrategy\`. Honor a requested base. Otherwise independent work uses the default branch as \`remote/branch\` with \`startFromOrigin:true\`; with no remote, use the local default. Required unpublished commits and dependent work use their local base. Shell worktrees don't bind it, and no checkout setup in its prompt. No \`workspaceStrategy\`: project root, not your worktree.
