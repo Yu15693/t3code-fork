@@ -47,4 +47,15 @@ describe("Codex orchestration context", () => {
     NodeAssert.ok(orchestration.includes("Keep a reviewer reviewing."));
     NodeAssert.ok(orchestration.includes("eyes free of earlier rounds"));
   });
+
+  it("omits all preview_* instructions when browser access is disabled", () => {
+    const joined = Object.values(
+      buildCodexAdditionalContext({ model: "gpt-6.1-sol" }, { browser: false, device: false }),
+    )
+      .map((entry) => entry.value)
+      .join("\n");
+
+    NodeAssert.ok(!joined.includes("## T3 Code browser"));
+    NodeAssert.ok(!joined.includes("preview_*"));
+  });
 });
