@@ -9,7 +9,7 @@ git branch -a --list '*patches/v*'
 git tag --list 'yu/v*' --sort=-version:refname -n20
 ```
 
-本仓库公开。本页、Spec 和提交说明只写通用约定，不提及本机的私有仓库、个人 Agent 配置及其中的具体名称。
+本仓库公开。本页、Spec、源码注释、测试样例（fixture）与提交说明只写通用约定与功能行为本身，不提及本机的私有仓库、个人 Agent 配置及其中的具体名称，不夹带本机绝对路径、个人账号或私人使用场景细节；提交前检查 `git diff` 确认无敏感或私有信息残留。
 
 ## 仓库与命名
 
@@ -89,5 +89,16 @@ Spec 不记录某次构建的验证状态。源码检查写进提交说明，安
 ## 安装与回退
 
 - **替换日常版本前**：确认活动任务可以中断，停止相关应用与服务，备份完整的 T3 home 和实际 Electron 资料目录，保留旧安装包。凭据和会话备份仅保存在本地；运行中只复制 SQLite 主文件不能充当完整备份。
+- **macOS 半自动换包与重启验证**：需要由 Agent 协助完成本地安装时，严格按以下顺序执行，不跳过确认：
+  1. **先构建并预检汇报**：完成 `dist:desktop:dmg` 构建并运行 `--dry-run` 预检后，先向用户汇报新版本号、DMG 路径与 SHA256、目标 `.app` 及将要备份的目录，**取得用户明确同意**后再进入换包。
+  2. **可选重启唤醒钩子**：用户同意后，如需重启后由 Agent 自动续跑验收，可先通过 T3 Code 的持久化定时任务（`schedule_task`，配合 `bindToCurrentThread: true`）预约 1–2 分钟后的一次性验收任务；重启后任务触发，验证新版本与补丁行为并删除该一次性任务（若换包失败回滚，应及时删除该一次性任务）。
+  3. **脱离进程树执行换包**：Agent 进程运行在 T3 Code 服务端进程树下，不可在同步 shell 中直接关停应用；使用 [install-macos-dmg.sh](./scripts/install-macos-dmg.sh) 的 `--detach` 模式交给 `launchd` 独立执行：
+
+     ```bash
+     ./forks/scripts/install-macos-dmg.sh --dmg <DMG路径> --dry-run
+     ./forks/scripts/install-macos-dmg.sh --dmg <DMG路径> --detach
+     ```
+
+     脚本会短暂延迟让当前轮次结束，向旧应用主进程发 `SIGTERM` 优雅关闭并等待子进程完全退出，使用 APFS 克隆备份（`cp -cR`，跨卷回退 `cp -a`）将旧 `.app`、`$T3CODE_HOME` 与实际 Electron 资料目录备份至 `$HOME/.t3-backups/<时间戳>/`（升级成功后默认最多保留最新 3 份，可通过 `--keep-backups` 调整），挂载 DMG 替换目标 `.app`（任一步失败自动回滚旧 `.app`），最后重新拉起新版应用并核对版本、主进程与内置后端进程，全程日志写入备份目录。
 - **回退**：数据迁移未必可逆。恢复时使用与旧标签对应的安装包和升级前的备份，备份之后产生的新记录会丢失。
 - **切回官方版**：上游已满足全部需要时，用数据副本验证兼容后切回官方应用和服务，详见 [Updating T3 Code](../docs/user/updating.md)。
