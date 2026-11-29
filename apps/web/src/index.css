@@ -2713,3 +2713,21 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Headless Markdown image export: let content size the document and hide interactive controls. */
+html[data-markdown-export="true"],
+html[data-markdown-export="true"] body,
+html[data-markdown-export="true"] #root {
+  height: auto !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+}
+
+html[data-markdown-export="true"] .chat-markdown-codeblock-header [role="toolbar"],
+html[data-markdown-export="true"] [data-language="mermaid"] > .select-none,
+html[data-markdown-export="true"] .chat-markdown-table-container > .select-none,
+html[data-markdown-export="true"]
+  .chat-markdown-table-container
+  [data-slot="scroll-area-scrollbar"] {
+  display: none !important;
+}
