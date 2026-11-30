@@ -58,6 +58,27 @@ clone_dir() {
   cp -a "$src" "$dst"
 }
 
+# 备份 T3 home 时跳过体积大且可重建/非状态的目录（如 worktrees 含大量 node_modules），
+# 避免 APFS clone 逐文件遍历耗时数分钟导致换包看似卡死。
+backup_t3_home() {
+  local src="$1"
+  local dst="$2"
+  mkdir -p "$dst"
+  local entry base
+  shopt -s dotglob nullglob
+  for entry in "$src"/*; do
+    base="$(basename "$entry")"
+    case "$base" in
+      worktrees|caches|tools|scratch)
+        log "跳过 T3 home 大体积/非状态目录: $base"
+        continue
+        ;;
+    esac
+    clone_dir "$entry" "$dst/$base"
+  done
+  shopt -u dotglob nullglob
+}
+
 # 使用字面量匹配而非 pgrep 正则，避免 .app 路径中的括号/点号（如 (Beta).app）被误解析。
 find_pids_with_prefix() {
   local prefix="$1"
@@ -328,8 +349,8 @@ if [[ -d "$APP_PATH" ]]; then
   clone_dir "$APP_PATH" "$OLD_APP_BACKUP"
 fi
 if [[ -d "$T3_HOME" ]]; then
-  log "备份 T3 home -> $BACKUP_DIR/t3-home"
-  clone_dir "$T3_HOME" "$BACKUP_DIR/t3-home"
+  log "备份 T3 home（跳过 worktrees/caches/tools/scratch）-> $BACKUP_DIR/t3-home"
+  backup_t3_home "$T3_HOME" "$BACKUP_DIR/t3-home"
 fi
 if [[ -d "$ELECTRON_DATA_DIR" ]]; then
   log "备份 Electron 资料目录 -> $BACKUP_DIR/electron-user-data"
