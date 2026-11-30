@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # macOS 自建 T3 Code DMG 安全换包脚本：
-# 退出旧应用 -> 备份旧 .app 与资料目录 -> 挂载 DMG 替换 -> 失败自动回滚 -> 重启并核对主/后端进程 -> 清理超额旧备份。
+# 退出旧应用 -> 备份旧 .app 与核心状态/配置 -> 挂载 DMG 替换 -> 失败自动回滚 -> 重启并核对主/后端进程 -> 清理超额旧备份。
 # 支持 --detach 通过 launchd 脱离当前进程树执行，避免关停 T3 Code 时中止换包流程。
 
 set -euo pipefail
@@ -8,7 +8,6 @@ set -euo pipefail
 DMG_PATH=""
 APP_PATH="/Applications/T3 Code (Beta).app"
 T3_HOME="${T3CODE_HOME:-$HOME/.t3}"
-ELECTRON_DATA_DIR="$HOME/Library/Application Support/t3code-v2"
 BACKUP_ROOT="$HOME/.t3-backups"
 BACKUP_DIR=""
 KEEP_BACKUPS=3
@@ -26,9 +25,8 @@ usage() {
 选项:
   --dmg <path>             必选，新构建的 macOS DMG 路径
   --app <path>             目标 .app 路径（默认: /Applications/T3 Code (Beta).app）
-  --t3-home <path>         T3 home 目录（默认: ${T3CODE_HOME:-$HOME/.t3}）
-  --electron-data <path>   Electron 资料目录（默认: $HOME/Library/Application Support/t3code-v2）
-  --backup-root <path>     备份根目录（默认: $HOME/.t3-backups；不可位于 T3 home 或资料目录内）
+  --t3-home <path>         T3 home 目录（默认: ${T3CODE_HOME:-$HOME/.t3}；仅备份 userdata 下的核心状态库与配置）
+  --backup-root <path>     备份根目录（默认: $HOME/.t3-backups；不可位于 T3 home 内）
   --keep-backups <n>       升级成功后最多保留最近 n 份备份，0 表示不自动清理（默认: 3）
   --delay <sec>            执行前等待秒数，用于 --detach 模式让调用方结束（默认: 10）
   --detach                 通过 macOS launchd 脱离父进程树异步执行
@@ -58,25 +56,41 @@ clone_dir() {
   cp -a "$src" "$dst"
 }
 
-# 备份 T3 home 时跳过体积大且可重建/非状态的目录（如 worktrees 含大量 node_modules），
-# 避免 APFS clone 逐文件遍历耗时数分钟导致换包看似卡死。
-backup_t3_home() {
-  local src="$1"
-  local dst="$2"
-  mkdir -p "$dst"
-  local entry base
-  shopt -s dotglob nullglob
-  for entry in "$src"/*; do
-    base="$(basename "$entry")"
-    case "$base" in
-      worktrees|caches|tools|scratch)
-        log "跳过 T3 home 大体积/非状态目录: $base"
-        continue
-        ;;
-    esac
-    clone_dir "$entry" "$dst/$base"
+# 仅备份升级回退真正依赖的核心状态库与轻量配置（跳过 worktrees/providers/logs/attachments/tools/caches/scratch 等），
+# 配合 APFS clone 可在 1 秒内完成且几乎不占额外磁盘空间。
+CORE_USERDATA_ITEMS=(
+  "statev2.sqlite"
+  "statev2.sqlite-wal"
+  "statev2.sqlite-shm"
+  "server-owner.sqlite"
+  "server-owner.sqlite-journal"
+  "server-owner.sqlite-wal"
+  "server-owner.sqlite-shm"
+  "settings.json"
+  "client-settings.json"
+  "desktop-settings.json"
+  "keybindings.json"
+  "connection-catalog.json"
+  "secrets"
+  "clerk"
+  "themes"
+)
+
+backup_core_userdata() {
+  local userdata_src="$1/userdata"
+  local userdata_dst="$2"
+  if [[ ! -d "$userdata_src" ]]; then
+    log "未发现 userdata 目录，跳过核心状态备份: $userdata_src"
+    return 0
+  fi
+  mkdir -p "$userdata_dst"
+  local item src
+  for item in "${CORE_USERDATA_ITEMS[@]}"; do
+    src="$userdata_src/$item"
+    if [[ -e "$src" ]]; then
+      clone_dir "$src" "$userdata_dst/$item"
+    fi
   done
-  shopt -u dotglob nullglob
 }
 
 # 使用字面量匹配而非 pgrep 正则，避免 .app 路径中的括号/点号（如 (Beta).app）被误解析。
@@ -151,7 +165,6 @@ while [[ $# -gt 0 ]]; do
     --dmg) DMG_PATH="$2"; shift 2 ;;
     --app) APP_PATH="$2"; shift 2 ;;
     --t3-home) T3_HOME="$2"; shift 2 ;;
-    --electron-data) ELECTRON_DATA_DIR="$2"; shift 2 ;;
     --backup-root) BACKUP_ROOT="$2"; shift 2 ;;
     --keep-backups) KEEP_BACKUPS="$2"; shift 2 ;;
     --delay) DELAY_SECONDS="$2"; shift 2 ;;
@@ -201,8 +214,8 @@ fi
 LOG_FILE="$BACKUP_DIR/install.log"
 
 case "$BACKUP_DIR" in
-  "$T3_HOME"/*|"$T3_HOME"|"$ELECTRON_DATA_DIR"/*|"$ELECTRON_DATA_DIR")
-    echo "错误：备份目录不能位于 T3 home 或 Electron 资料目录内部: $BACKUP_DIR" >&2
+  "$T3_HOME"/*|"$T3_HOME")
+    echo "错误：备份目录不能位于 T3 home 内部: $BACKUP_DIR" >&2
     exit 1
     ;;
 esac
@@ -212,8 +225,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "DMG:           $DMG_PATH"
   echo "Target App:    $APP_PATH"
   echo "App Name:      $APP_NAME"
-  echo "T3 Home:       $T3_HOME ($( [[ -d "$T3_HOME" ]] && echo '存在' || echo '不存在' ))"
-  echo "Electron Data: $ELECTRON_DATA_DIR ($( [[ -d "$ELECTRON_DATA_DIR" ]] && echo '存在' || echo '不存在' ))"
+  echo "T3 Home:       $T3_HOME ($( [[ -d "$T3_HOME/userdata" ]] && echo 'userdata 存在，仅备核心状态库与配置' || echo '未找到 userdata' ))"
   echo "Backup Dir:    $BACKUP_DIR"
   echo "Keep Backups:  $( [[ "$KEEP_BACKUPS" -eq 0 ]] && echo '不限' || echo "最多保留最新 ${KEEP_BACKUPS} 份" )"
   echo "Detach Mode:   $( [[ "$DETACH" -eq 1 ]] && echo 'launchd 脱离父进程树' || echo '当前进程同步执行' )"
@@ -246,8 +258,6 @@ if [[ "$DETACH" -eq 1 ]]; then
     <string>${APP_PATH}</string>
     <string>--t3-home</string>
     <string>${T3_HOME}</string>
-    <string>--electron-data</string>
-    <string>${ELECTRON_DATA_DIR}</string>
     <string>--backup-root</string>
     <string>${BACKUP_ROOT}</string>
     <string>--keep-backups</string>
@@ -343,18 +353,14 @@ if [[ -n "$(find_pids_with_prefix "${APP_PATH}/Contents/")" ]]; then
   log "旧应用与后台服务已停止。"
 fi
 
-# 2. 在服务停止状态下完整备份旧应用与资料目录
+# 2. 在服务停止状态下备份旧应用与核心状态/配置（不拷贝 worktrees/providers/logs/attachments 与 Electron 缓存）
 if [[ -d "$APP_PATH" ]]; then
   log "备份旧应用 -> $OLD_APP_BACKUP"
   clone_dir "$APP_PATH" "$OLD_APP_BACKUP"
 fi
 if [[ -d "$T3_HOME" ]]; then
-  log "备份 T3 home（跳过 worktrees/caches/tools/scratch）-> $BACKUP_DIR/t3-home"
-  backup_t3_home "$T3_HOME" "$BACKUP_DIR/t3-home"
-fi
-if [[ -d "$ELECTRON_DATA_DIR" ]]; then
-  log "备份 Electron 资料目录 -> $BACKUP_DIR/electron-user-data"
-  clone_dir "$ELECTRON_DATA_DIR" "$BACKUP_DIR/electron-user-data"
+  log "备份核心状态与配置 -> $BACKUP_DIR/userdata"
+  backup_core_userdata "$T3_HOME" "$BACKUP_DIR/userdata"
 fi
 
 # 3. 挂载 DMG 并查找内部 .app

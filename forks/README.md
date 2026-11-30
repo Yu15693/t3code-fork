@@ -99,6 +99,6 @@ Spec 不记录某次构建的验证状态。源码检查写进提交说明，安
      ./forks/scripts/install-macos-dmg.sh --dmg <DMG路径> --detach
      ```
 
-     脚本会短暂延迟让当前轮次结束，向旧应用主进程发 `SIGTERM` 优雅关闭并等待子进程完全退出，使用 APFS 克隆备份（`cp -cR`，跨卷回退 `cp -a`）将旧 `.app`、`$T3CODE_HOME` 与实际 Electron 资料目录备份至 `$HOME/.t3-backups/<时间戳>/`（升级成功后默认最多保留最新 3 份，可通过 `--keep-backups` 调整），挂载 DMG 替换目标 `.app`（任一步失败自动回滚旧 `.app`），最后重新拉起新版应用并核对版本、主进程与内置后端进程，全程日志写入备份目录。
+     脚本会短暂延迟让当前轮次结束，向旧应用主进程发 `SIGTERM` 优雅关闭并等待子进程完全退出，使用 APFS 克隆备份（`cp -cR`，跨卷回退 `cp -a`）将旧 `.app` 以及 `$T3CODE_HOME/userdata/` 下的核心状态库（`statev2.sqlite*`、`server-owner.sqlite*`）与轻量配置（`settings.json`、`keybindings.json`、`secrets/`、`clerk/`、`themes/` 等，不含 `worktrees`、`providers` 会话目录、`logs`、`attachments` 与 Electron 缓存）备份至 `$HOME/.t3-backups/<时间戳>/`（升级成功后默认最多保留最新 3 份，可通过 `--keep-backups` 调整），挂载 DMG 替换目标 `.app`（任一步失败自动回滚旧 `.app`），最后重新拉起新版应用并核对版本、主进程与内置后端进程，全程日志写入备份目录。
 - **回退**：数据迁移未必可逆。恢复时使用与旧标签对应的安装包和升级前的备份，备份之后产生的新记录会丢失。
 - **切回官方版**：上游已满足全部需要时，用数据副本验证兼容后切回官方应用和服务，详见 [Updating T3 Code](../docs/user/updating.md)。
