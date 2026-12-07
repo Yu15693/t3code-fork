@@ -91,8 +91,8 @@ Spec 不记录某次构建的验证状态。源码检查写进提交说明，安
 - **替换日常版本前**：确认活动任务可以中断，停止相关应用与服务，备份完整的 T3 home 和实际 Electron 资料目录，保留旧安装包。凭据和会话备份仅保存在本地；运行中只复制 SQLite 主文件不能充当完整备份。
 - **macOS 半自动换包与重启验证**：需要由 Agent 协助完成本地安装时，严格按以下顺序执行，不跳过确认：
   1. **先构建并预检汇报**：完成 `dist:desktop:dmg` 构建并运行 `--dry-run` 预检后，先向用户汇报新版本号、DMG 路径与 SHA256、目标 `.app` 及将要备份的目录，**取得用户明确同意**后再进入换包。
-  2. **可选重启唤醒钩子**：用户同意后，如需重启后由 Agent 自动续跑验收，可先通过 T3 Code 的持久化定时任务（`schedule_task`，配合 `bindToCurrentThread: true`）预约 1–2 分钟后的一次性验收任务；重启后任务触发，验证新版本与补丁行为并删除该一次性任务（若换包失败回滚，应及时删除该一次性任务）。
-  3. **脱离进程树执行换包**：Agent 进程运行在 T3 Code 服务端进程树下，不可在同步 shell 中直接关停应用；使用 [install-macos-dmg.sh](./scripts/install-macos-dmg.sh) 的 `--detach` 模式交给 `launchd` 独立执行：
+  2. **默认预约重启后验收定时任务**：用户同意换包后，在调用 `--detach` **之前**，默认通过 T3 Code 的持久化定时任务（`schedule_task`，配合 `bindToCurrentThread: true`）预约约 2 分钟后的一次性验收任务；重启后任务自动触发，读取本次 `install.log`、核对 `Info.plist` 版本号与主/后端进程，并删除该一次性任务（若换包失败回滚，也应及时删除）。仅在用户明确表示无需自动验收时跳过。
+  3. **脱离进程树执行换包**：Agent 进程运行在 T3 Code 服务端进程树下，不可在同步 shell 中直接关停应用；使用 [install-macos-dmg.sh](./scripts/install-macos-dmg.sh) 的 `--detach` 模式交给 `launchd` 独立执行（默认延迟 `20s` 让当前回复完整落盘）：
 
      ```bash
      ./forks/scripts/install-macos-dmg.sh --dmg <DMG路径> --dry-run

@@ -11,7 +11,7 @@ T3_HOME="${T3CODE_HOME:-$HOME/.t3}"
 BACKUP_ROOT="$HOME/.t3-backups"
 BACKUP_DIR=""
 KEEP_BACKUPS=3
-DELAY_SECONDS=10
+DELAY_SECONDS=20
 QUIT_TIMEOUT=12
 DRY_RUN=0
 DETACH=0
@@ -28,7 +28,7 @@ usage() {
   --t3-home <path>         T3 home 目录（默认: ${T3CODE_HOME:-$HOME/.t3}；仅备份 userdata 下的核心状态库与配置）
   --backup-root <path>     备份根目录（默认: $HOME/.t3-backups；不可位于 T3 home 内）
   --keep-backups <n>       升级成功后最多保留最近 n 份备份，0 表示不自动清理（默认: 3）
-  --delay <sec>            执行前等待秒数，用于 --detach 模式让调用方结束（默认: 10）
+  --delay <sec>            执行前等待秒数，用于 --detach 模式让调用方结束（默认: 20）
   --detach                 通过 macOS launchd 脱离父进程树异步执行
   --dry-run                仅校验参数、权限并打印计划，不做任何修改
   -h, --help               显示帮助
