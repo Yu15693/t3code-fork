@@ -1,0 +1,7 @@
+[tools]
+node = "26.14.0"
+pnpm = "12.26.0"
+"npm:vite-plus" = "1.9.0"
+
+[env]
+PNPM_CONFIG_REGISTRY = "https://registry.npmjs.org"
