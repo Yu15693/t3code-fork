@@ -39,6 +39,9 @@ describe("T3 device instructions", () => {
         block,
       );
       assert.notInclude(t3OrchestrationSystemPrompt(true, false, false), heading);
+      if (tool === "browser") {
+        assert.notInclude(t3OrchestrationSystemPrompt(true, false, false), "preview_*");
+      }
       assert.isUndefined(t3OrchestrationSystemPrompt(false, true, true));
 
       assert.include(
@@ -49,6 +52,12 @@ describe("T3 device instructions", () => {
         prompt({ granted: false, orchestrationDelivered: false, delivered: false }),
         heading,
       );
+      if (tool === "browser") {
+        assert.notInclude(
+          prompt({ granted: false, orchestrationDelivered: false, delivered: false }),
+          "preview_*",
+        );
+      }
 
       const late = prompt({ granted: true, orchestrationDelivered: true, delivered: false });
       assert.include(late, block);
