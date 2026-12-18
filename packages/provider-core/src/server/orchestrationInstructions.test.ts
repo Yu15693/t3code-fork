@@ -130,7 +130,9 @@ describe("T3 device instructions", () => {
       prompt: "Render a chart.",
       state: { ...state, toolExposure: "deferred-proxy" },
     });
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "use `markdown_to_image`");
     assert.include(withProxy, "including `delegate_task`");
+    assert.include(withProxy, "`html_render`, `markdown_to_image`");
     assert.include(withProxy, "tool_call({ name, arguments })");
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "tool_call(");
   });
