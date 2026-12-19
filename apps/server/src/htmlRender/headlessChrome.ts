@@ -41,17 +41,27 @@ export interface ConsoleMessage {
   readonly text: string;
 }
 
+export interface StaticAssetResponse {
+  readonly statusCode?: number | undefined;
+  readonly contentType: string;
+  readonly body: Uint8Array;
+}
+
+export type PageRequestHandler = (url: URL) => Effect.Effect<StaticAssetResponse | null>;
+
 const MAX_CONSOLE_MESSAGES = 20;
 const MAX_CONSOLE_TEXT_CHARS = 500;
 const VIEWPORT_HEIGHT = 800;
 const MAX_CAPTURE_HEIGHT = 4_000;
 const CAPTURE_TIMEOUT = "20 seconds";
+const STATIC_APP_CAPTURE_TIMEOUT = "30 seconds";
 // Chrome blocks file access; images arrive inlined. Browser-only .localhost permits secure contexts and HTTP resources.
 // publicProxy blocks local networks; pinning the main frame and forbidding popups keeps captures on the page.
-const PAGE_ORIGIN = "http://t3-page.localhost";
+export const PAGE_ORIGIN = "http://t3-page.localhost";
 const PAGE_URL = `${PAGE_ORIGIN}/page.html`;
 const PAGE_NAME = "page.html";
 const MEASURE_CONCURRENCY = 3;
+const NOT_FOUND_BODY = new TextEncoder().encode("Not Found");
 
 const textEncoder = new TextEncoder();
 
@@ -170,6 +180,7 @@ const EXIT_SIGNAL = /signal: '(SIG[A-Z0-9]+)'/;
 interface PageEvents {
   readonly mainFrameId: string;
   body: Uint8Array | undefined;
+  requestHandler: PageRequestHandler | undefined;
   loaded: Deferred.Deferred<void, BrowserFailure> | undefined;
   readonly consoleMessages: Array<ConsoleMessage>;
   omittedConsoleMessages: number;
@@ -182,6 +193,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
   readonly profileDirectory: string;
 }) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const browserScope = yield* Effect.scope;
   const proxy = yield* publicProxy.pipe(
     Effect.mapError(
       (cause) => new HtmlRenderBrowserError({ reason: "the preview proxy could not start", cause }),
@@ -274,6 +286,19 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       textEncoder.encode('"}}\0'),
     ]).pipe(Effect.asVoid);
 
+  // Single atomic queue entry so concurrent asset replies never interleave on the CDP pipe.
+  const fulfillResponse = (sessionId: string, requestId: string, response: StaticAssetResponse) =>
+    post(
+      "Fetch.fulfillRequest",
+      {
+        requestId,
+        responseCode: response.statusCode ?? 200,
+        responseHeaders: [{ name: "Content-Type", value: response.contentType }],
+        body: Buffer.from(response.body).toString("base64"),
+      },
+      sessionId,
+    );
+
   // Incoming messages share the session span; frame acknowledgements are frequent.
   const receive = Effect.fnUntraced(function* (raw: string) {
     const message = Option.getOrUndefined(decodeCdpMessage(raw));
@@ -304,6 +329,30 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       const url = paused.request.url.split("#", 1)[0]!;
       if (url === PAGE_URL && body !== undefined) {
         return yield* fulfillPage(sessionId, paused.requestId, body);
+      }
+      if (page.requestHandler !== undefined && url.startsWith(`${PAGE_ORIGIN}/`)) {
+        const handler = page.requestHandler;
+        return yield* Effect.suspend(() => handler(new URL(url))).pipe(
+          Effect.flatMap((asset) =>
+            asset !== null
+              ? fulfillResponse(sessionId, paused.requestId, asset)
+              : fulfillResponse(sessionId, paused.requestId, {
+                  statusCode: 404,
+                  contentType: "text/plain; charset=utf-8",
+                  body: NOT_FOUND_BODY,
+                }),
+          ),
+          Effect.catchCause(() =>
+            post(
+              "Fetch.failRequest",
+              { requestId: paused.requestId, errorReason: "Failed" },
+              sessionId,
+            ),
+          ),
+          Effect.ignore,
+          Effect.forkIn(browserScope),
+          Effect.asVoid,
+        );
       }
       // Subframes may show other sites covered by Local Network Access; the main frame stays on T3's page.
       const otherSiteFrame =
@@ -425,7 +474,16 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     Schema.Struct({ browserContextId: Schema.String }),
   );
 
-  const openPage = Effect.fnUntraced(function* (width: number, appearance: ThemeAppearance) {
+  const openPage = Effect.fnUntraced(function* (
+    width: number,
+    appearance: ThemeAppearance,
+    options?: {
+      readonly deviceScaleFactor?: number | undefined;
+      readonly initScript?: string | undefined;
+      readonly requestHandler?: PageRequestHandler | undefined;
+    },
+  ) {
+    const deviceScaleFactor = options?.deviceScaleFactor ?? 1;
     const { targetId } = yield* send(
       "Target.createTarget",
       { url: "about:blank", browserContextId },
@@ -440,6 +498,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       // A page target's id is its main frame's id.
       mainFrameId: targetId,
       body: undefined,
+      requestHandler: options?.requestHandler,
       loaded: undefined,
       consoleMessages: [],
       omittedConsoleMessages: 0,
@@ -465,6 +524,17 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       Ignored,
       sessionId,
     );
+    if (options?.initScript) {
+      yield* send(
+        "Page.addScriptToEvaluateOnNewDocument",
+        {
+          source: options.initScript,
+          runImmediately: false,
+        },
+        Ignored,
+        sessionId,
+      );
+    }
     // Intercept T3's page and all document navigations to keep the main frame on it.
     yield* send(
       "Fetch.enable",
@@ -479,7 +549,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     );
     yield* send(
       "Emulation.setDeviceMetricsOverride",
-      { width, height: VIEWPORT_HEIGHT, deviceScaleFactor: 1, mobile: false },
+      { width, height: VIEWPORT_HEIGHT, deviceScaleFactor, mobile: false },
       Ignored,
       sessionId,
     );
@@ -507,6 +577,44 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       const measured = yield* send(
         "Runtime.evaluate",
         { expression: MEASURE_EXPRESSION, returnByValue: true },
+        Measured,
+        sessionId,
+      );
+      return Math.max(0, Math.ceil(measured.result.value));
+    });
+
+    const loadUrl = Effect.fnUntraced(function* (
+      url: string,
+      loadOptions?: {
+        readonly readyExpression?: string | undefined;
+        readonly measureExpression?: string | undefined;
+      },
+    ) {
+      const loaded = yield* Deferred.make<void, BrowserFailure>();
+      events.body = undefined;
+      events.loaded = loaded;
+      const navigation = yield* send("Page.navigate", { url }, Navigation, sessionId);
+      if (navigation.errorText) {
+        return yield* new HtmlRenderBrowserError({ reason: "the page could not be opened" });
+      }
+      yield* Deferred.await(loaded);
+      if (loadOptions?.readyExpression) {
+        yield* send(
+          "Runtime.evaluate",
+          { expression: loadOptions.readyExpression, awaitPromise: true },
+          Ignored,
+          sessionId,
+        );
+      }
+      yield* send(
+        "Runtime.evaluate",
+        { expression: SETTLE_EXPRESSION, awaitPromise: true },
+        Ignored,
+        sessionId,
+      );
+      const measured = yield* send(
+        "Runtime.evaluate",
+        { expression: loadOptions?.measureExpression ?? MEASURE_EXPRESSION, returnByValue: true },
         Measured,
         sessionId,
       );
@@ -541,7 +649,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       Effect.ignore,
     );
 
-    return { load, screenshot, consoleMessages, close };
+    return { load, loadUrl, screenshot, consoleMessages, close };
   });
 
   // Each capture opens one page per browser, so this note belongs to that page alone.
@@ -577,6 +685,8 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
     readonly width: number;
     readonly urlFragment: string;
     readonly appearance: ThemeAppearance;
+    readonly deviceScaleFactor?: number | undefined;
+    readonly maxCaptureHeight?: number | undefined;
   }) {
     const path = yield* Path.Path;
     const directory = yield* scratchDirectory;
@@ -585,9 +695,12 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
       noSandbox: input.noSandbox,
       profileDirectory: path.join(directory, "profile"),
     });
-    const page = yield* browser.openPage(input.width, input.appearance);
+    const page = yield* browser.openPage(input.width, input.appearance, {
+      deviceScaleFactor: input.deviceScaleFactor,
+    });
     const contentHeight = yield* page.load(pageBody(input.html), input.urlFragment);
-    const capturedHeight = Math.max(1, Math.min(contentHeight, MAX_CAPTURE_HEIGHT));
+    const maxCaptureHeight = input.maxCaptureHeight ?? MAX_CAPTURE_HEIGHT;
+    const capturedHeight = Math.max(1, Math.min(contentHeight, maxCaptureHeight));
     const png = yield* page.screenshot(capturedHeight);
     return {
       png,
@@ -603,6 +716,61 @@ export const captureHtmlScreenshot = Effect.fn("headlessChrome.captureHtmlScreen
       Effect.fail(
         new HtmlRenderBrowserError({
           reason: `the page did not finish loading within ${CAPTURE_TIMEOUT}`,
+        }),
+      ),
+  }),
+);
+
+export const captureStaticAppScreenshot = Effect.fn("headlessChrome.captureStaticAppScreenshot")(
+  function* (input: {
+    readonly executable: string;
+    readonly noSandbox: boolean;
+    readonly routePath: string;
+    readonly width: number;
+    readonly appearance: ThemeAppearance;
+    readonly deviceScaleFactor?: number | undefined;
+    readonly maxCaptureHeight?: number | undefined;
+    readonly initScript?: string | undefined;
+    readonly readyExpression?: string | undefined;
+    readonly measureExpression?: string | undefined;
+    readonly requestHandler: PageRequestHandler;
+  }) {
+    const path = yield* Path.Path;
+    const directory = yield* scratchDirectory;
+    const browser = yield* launchBrowser({
+      executable: input.executable,
+      noSandbox: input.noSandbox,
+      profileDirectory: path.join(directory, "profile"),
+    });
+    const page = yield* browser.openPage(input.width, input.appearance, {
+      deviceScaleFactor: input.deviceScaleFactor,
+      initScript: input.initScript,
+      requestHandler: input.requestHandler,
+    });
+    const normalizedRoute = input.routePath.startsWith("/")
+      ? input.routePath
+      : `/${input.routePath}`;
+    const contentHeight = yield* page.loadUrl(`${PAGE_ORIGIN}${normalizedRoute}`, {
+      readyExpression: input.readyExpression,
+      measureExpression: input.measureExpression,
+    });
+    const maxCaptureHeight = input.maxCaptureHeight ?? MAX_CAPTURE_HEIGHT;
+    const capturedHeight = Math.max(1, Math.min(contentHeight, maxCaptureHeight));
+    const png = yield* page.screenshot(capturedHeight);
+    return {
+      png,
+      contentHeight,
+      capturedHeight,
+      consoleMessages: [...page.consoleMessages(), ...browser.fakeIpNote()],
+    };
+  },
+  Effect.scoped,
+  Effect.timeoutOrElse({
+    duration: STATIC_APP_CAPTURE_TIMEOUT,
+    orElse: () =>
+      Effect.fail(
+        new HtmlRenderBrowserError({
+          reason: `the page did not finish loading within ${STATIC_APP_CAPTURE_TIMEOUT}`,
         }),
       ),
   }),
