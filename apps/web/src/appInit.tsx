@@ -32,6 +32,7 @@ import { startMainAppLocationTracking } from "./components/sidebar/mainAppLocati
 import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
 import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
 import { isElectron } from "./env";
+import { isMarkdownExportPage } from "./markdownExportPage";
 import {
   subscribeComposerDraftModelReconciliation,
   subscribeDraftThreadPromotion,
@@ -288,6 +289,12 @@ export function startAppServices(): AppRouter {
 
   // Electron loads the app from a file-backed shell, so hash history avoids path resolution issues.
   const router = getRouter(isElectron ? createHashHistory() : createBrowserHistory());
+
+  if (isMarkdownExportPage()) {
+    startClientAppearance();
+    startI18n();
+    return router;
+  }
 
   if (isElectron) {
     syncDocumentElectronPlatformClasses(navigator.platform);
