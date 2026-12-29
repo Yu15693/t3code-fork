@@ -405,188 +405,42 @@ const makeAttachmentFixture = Effect.fn("AntigravityAcpSupportTest.makeAttachmen
 );
 
 it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
-  it.effect("sends image bytes as native image content alongside the user prompt", () =>
+  it.effect("keeps all attachment types path-only without reading bytes into the prompt", () =>
     Effect.gen(function* () {
       const fixture = yield* makeAttachmentFixture();
-      const bytes = Buffer.from(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jY9kAAAAASUVORK5CYII=",
-        "base64",
-      );
-      yield* fixture.write(imageAttachment, bytes);
-      const prompt = yield* buildAntigravityPrompt({
-        input: "  Explain this image.  ",
-        attachments: [imageAttachment],
-        resolveAttachmentPath: fixture.resolve,
-        promptCapabilities: { image: true, audio: true, embeddedContext: true },
-      });
-
-      expect(prompt).toEqual([
-        { type: "text", text: "Explain this image." },
-        { type: "image", data: bytes.toString("base64"), mimeType: "image/png" },
-      ]);
-    }),
-  );
-
-  it.effect.each(["utf8", "utf16le", "utf16be"] as const)(
-    "embeds %s code from the selected environment and keeps the upload in place",
-    (encoding) =>
-      Effect.gen(function* () {
-        const selectedEnvironment = yield* makeAttachmentFixture();
-        const otherEnvironment = yield* makeAttachmentFixture();
-        const source = '  const name = "caf\u00e9 🚀";\r\n';
-        const bytes =
-          encoding === "utf8" ? Buffer.from(source) : Buffer.from("\ufeff" + source, "utf16le");
-        if (encoding === "utf16be") bytes.swap16();
-        const upload = yield* selectedEnvironment.write(textAttachment, bytes);
-        yield* otherEnvironment.write(textAttachment, "Different environment.");
-        const prompt = yield* buildAntigravityPrompt({
-          input: undefined,
-          attachments: [textAttachment],
-          resolveAttachmentPath: selectedEnvironment.resolve,
-          promptCapabilities: { image: true, audio: true, embeddedContext: true },
-        });
-
-        expect(prompt).toEqual([
-          {
-            type: "resource",
-            resource: { uri: upload.uri, mimeType: "application/octet-stream", text: source },
-          },
-        ]);
-        expect(Buffer.from(yield* selectedEnvironment.fs.readFile(upload.filePath))).toEqual(bytes);
-        expect(
-          yield* selectedEnvironment.fs.readDirectory(selectedEnvironment.attachmentsDir),
-        ).toHaveLength(1);
-      }),
-  );
-
-  it.effect("keeps folded clipboard text out of native context", () =>
-    Effect.gen(function* () {
-      const fixture = yield* makeAttachmentFixture();
-      const pastedText = {
+      const audioAttachment = {
         ...textAttachment,
-        name: "pasted-text.txt",
-        mimeType: "text/plain",
-        source: { _tag: "pasted-text" as const },
+        id: "thread-00000000-0000-4000-8000-000000000004",
+        name: "voice.wav",
+        mimeType: "audio/wav",
       } satisfies ChatAttachment;
-      yield* fixture.write(pastedText, "A very large crash report");
+      const image = yield* fixture.write(imageAttachment, "png-bytes");
+      const text = yield* fixture.write(textAttachment, 'const name = "caf\u00e9";\n');
+      const pdf = yield* fixture.write(pdfAttachment, "%PDF-1.7");
+      const audio = yield* fixture.write(audioAttachment, "RIFF");
+      const input = `Inspect ${image.filePath}, ${text.filePath}, ${pdf.filePath}, and ${audio.filePath}`;
 
       const prompt = yield* buildAntigravityPrompt({
-        input: "Inspect the pasted text only as needed.",
-        attachments: [pastedText],
-        resolveAttachmentPath: fixture.resolve,
-        promptCapabilities: { image: true, audio: true, embeddedContext: true },
-      });
-
-      expect(prompt).toEqual([{ type: "text", text: "Inspect the pasted text only as needed." }]);
-    }),
-  );
-
-  it.effect.each([
-    { name: "archive.zip", mimeType: "application/zip" },
-    { name: "large.txt", mimeType: "text/plain", sizeBytes: 1024 * 1024 + 1 },
-  ])("keeps $name as a file path without reading or spending the native media budget", (file) =>
-    Effect.gen(function* () {
-      const fixture = yield* makeAttachmentFixture();
-      const attachment = { ...textAttachment, sizeBytes: 50 * 1024 * 1024, ...file };
-      const upload = yield* fixture.write(attachment, "");
-      yield* fixture.fs.truncate(upload.filePath, attachment.sizeBytes);
-      const pdf = yield* fixture.write(pdfAttachment, "");
-      yield* fixture.fs.truncate(pdf.filePath, 50 * 1024 * 1024);
-      const input = `Inspect the file at ${upload.filePath}`;
-      const prompt = yield* buildAntigravityPrompt({
-        input,
-        attachments: [attachment, pdfAttachment],
+        input: `  ${input}  `,
+        attachments: [imageAttachment, textAttachment, pdfAttachment, audioAttachment],
         resolveAttachmentPath: fixture.resolve,
         promptCapabilities: { image: true, audio: true, embeddedContext: true },
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fixture.fs,
-          stream: () => {
-            throw new Error("Path attachments must not be read into the prompt");
-          },
+          stream: () =>
+            Effect.die("Path-only attachments must not be read into the prompt").pipe(
+              Stream.fromEffect,
+            ),
         }),
       );
-      expect(prompt).toEqual([
-        { type: "text", text: input },
-        {
-          type: "resource_link",
-          uri: pdf.uri,
-          name: "report.pdf",
-          mimeType: "application/pdf",
-          size: 50 * 1024 * 1024,
-        },
-      ]);
+
+      expect(prompt).toEqual([{ type: "text", text: input }]);
+      expect(yield* fixture.fs.readDirectory(fixture.attachmentsDir)).toHaveLength(4);
     }),
   );
 
-  it.effect.each([undefined])(
-    "keeps attachments path-only when native prompt capabilities are absent: %s",
-    (promptCapabilities) =>
-      Effect.gen(function* () {
-        const fixture = yield* makeAttachmentFixture();
-        const audio = {
-          ...textAttachment,
-          id: "unsupported-audio",
-          name: "audio.wav",
-          mimeType: "audio/wav",
-        };
-        const gifAttachment = {
-          ...imageAttachment,
-          id: "unsupported-gif",
-          name: "animation.gif",
-          mimeType: "image/gif",
-        };
-        const gif = yield* fixture.write(gifAttachment, "GIF89a");
-        const image = yield* fixture.write(imageAttachment, "pixels");
-        const pdf = yield* fixture.write(pdfAttachment, "%PDF-1.7");
-        const text = yield* fixture.write(textAttachment, "hello");
-        const sound = yield* fixture.write(audio, "RIFF");
-        const input = `Read ${image.filePath}, ${gif.filePath}, ${pdf.filePath}, ${text.filePath}, and ${sound.filePath}`;
-        const prompt = yield* buildAntigravityPrompt({
-          input,
-          attachments: [imageAttachment, gifAttachment, pdfAttachment, textAttachment, audio],
-          resolveAttachmentPath: fixture.resolve,
-          promptCapabilities,
-        }).pipe(
-          Effect.provideService(FileSystem.FileSystem, {
-            ...fixture.fs,
-            stream: () =>
-              Effect.die("Unnegotiated attachments must not be read").pipe(Stream.fromEffect),
-          }),
-        );
-        expect(prompt).toEqual([{ type: "text", text: input }]);
-        expect(
-          yield* buildAntigravityPrompt({
-            input: "Continue",
-            attachments: [],
-            resolveAttachmentPath: fixture.resolve,
-            promptCapabilities,
-          }),
-        ).toEqual([{ type: "text", text: "Continue" }]);
-      }),
-  );
-
-  it.effect.each([
-    { bytes: new Uint8Array([0x80]), name: "invalid UTF-8" },
-    { bytes: new Uint8Array([0x61, 0, 0x62]), name: "NUL byte" },
-  ])("keeps undecodable code as a file path: $name", ({ bytes }) =>
-    Effect.gen(function* () {
-      const fixture = yield* makeAttachmentFixture();
-      yield* fixture.write(textAttachment, bytes);
-      const prompt = yield* buildAntigravityPrompt({
-        input: "Read this file.",
-        attachments: [textAttachment],
-        resolveAttachmentPath: fixture.resolve,
-        promptCapabilities: { image: true, audio: true, embeddedContext: true },
-      });
-
-      expect(prompt).toEqual([{ type: "text", text: "Read this file." }]);
-    }),
-  );
-
-  // agy 1.6.0 rejects session/prompt with -32602 "total inline media exceeds 30MB limit" above
-  // 31,457,280 decoded bytes, and T3 Code then shows only "Provider turn failed."
-  it.effect("never sends agy more than its 30 MiB of inline media in one prompt", () =>
+  it.effect("keeps oversized media batches path-only without hitting the 30 MiB inline cap", () =>
     Effect.gen(function* () {
       const fixture = yield* makeAttachmentFixture();
       const imageBytes = 8 * 1024 * 1024;
@@ -601,25 +455,33 @@ it.layer(NodeServices.layer)("buildAntigravityPrompt", (it) => {
         yield* fixture.fs.truncate(upload.filePath, imageBytes);
       }
 
-      const result = yield* buildAntigravityPrompt({
+      const prompt = yield* buildAntigravityPrompt({
         input: "How many images did I attach?",
         attachments: images,
         resolveAttachmentPath: fixture.resolve,
         promptCapabilities: { image: true, audio: true, embeddedContext: true },
-      }).pipe(Effect.result);
+      });
 
-      if (result._tag === "Failure") {
-        expect(result.failure.message).toContain("30 MiB");
-        return;
-      }
-      const inlineBytes = result.success.reduce(
-        (total, block) =>
-          block.type === "image" || block.type === "audio"
-            ? total + Buffer.from(block.data, "base64").length
-            : total,
-        0,
-      );
-      expect(inlineBytes).toBeLessThanOrEqual(30 * 1024 * 1024);
+      expect(prompt).toEqual([{ type: "text", text: "How many images did I attach?" }]);
+    }),
+  );
+
+  it.effect("rejects an empty prompt with no text", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeAttachmentFixture();
+      yield* fixture.write(imageAttachment, "png-bytes");
+      const error = yield* buildAntigravityPrompt({
+        input: "   ",
+        attachments: [imageAttachment],
+        resolveAttachmentPath: fixture.resolve,
+        promptCapabilities: { image: true, audio: true, embeddedContext: true },
+      }).pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "AcpRequestError",
+        code: -32602,
+        errorMessage: "A turn requires text or supported attachments.",
+      });
     }),
   );
 
