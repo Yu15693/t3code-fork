@@ -27,6 +27,11 @@
 - **代价**：模型需要查看图片或阅读 PDF/音频时，会多一次 `read_file` 工具调用（通常增加约 1 秒延迟）。
 - **收益**：彻底避免大附件卡死首轮请求与 `/compact` 后残留 `.user_uploaded/` 拖慢长程会话；模型可按需控制 `MediaResolution`、PDF 页码或跳过读取。
 
+## 相关已知限制
+
+- Web 端「缩放图片附件」开关（`t3code.resizeImageAttachments`）目前在 [useResizeImageAttachments.ts](../../apps/web/src/hooks/useResizeImageAttachments.ts) 中直接读写浏览器 `localStorage`，未纳入 `client-settings.json`（[settings.ts](../../packages/contracts/src/settings.ts) 的 `ClientSettingsSchema`）。
+- 配合本补丁保留原图落盘时，需在各客户端界面手动关闭该开关，暂时无法通过 `client-settings.json` 统一同步或备份；后续如有需要，可在 `ClientSettingsSchema` 中新增对应布尔字段并将该 hook 迁移至 `ClientSettings`（保留一次性 `localStorage` 回退迁移）。
+
 ## 移除条件
 
 当上游 T3 Code 原生提供 Antigravity 附件纯路径开关（或按需读取模式），且 `agy` 支持在 `/compact` 时清理历史用户上传媒体时，可评估移除本补丁。
