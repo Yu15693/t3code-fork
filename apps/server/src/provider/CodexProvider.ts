@@ -124,6 +124,15 @@ function routesToNativeOpenai(config: unknown): boolean {
   );
 }
 
+function routesToLocalLoopback(config: unknown): boolean {
+  const baseUrl = codexRouteBaseUrl(config);
+  if (!baseUrl || !URL.canParse(baseUrl)) return false;
+  const url = new URL(baseUrl);
+  if (!/^https?:$/.test(url.protocol)) return false;
+  const host = url.hostname.toLowerCase();
+  return host === "127.0.0.1" || host === "localhost" || host === "[::1]";
+}
+
 /** The origin of the custom endpoint Codex sends model requests to, if it uses one. */
 export function codexCustomEndpoint(config: unknown): string | undefined {
   const baseUrl = codexRouteBaseUrl(config);
@@ -133,12 +142,15 @@ export function codexCustomEndpoint(config: unknown): string | undefined {
     : undefined;
 }
 
-// A stored login does not mean this provider's traffic spends that login's quota.
+// A stored login does not mean this provider's traffic spends that login's quota,
+// except when routing through a local loopback gateway that proxies the user's own OpenAI login.
 export const codexRoutesSpendNativeQuota = (
   account: CodexSchema.V2GetAccountResponse,
   config: unknown,
 ): boolean =>
-  account.requiresOpenaiAuth && account.account?.type !== "apiKey" && routesToNativeOpenai(config);
+  account.requiresOpenaiAuth &&
+  account.account?.type !== "apiKey" &&
+  (routesToNativeOpenai(config) || routesToLocalLoopback(config));
 
 const CODEX_APP_SERVER_PROBE_FORCE_KILL_AFTER = "2 seconds" as const;
 const CODEX_CATALOG_REFRESH_TIMEOUT_MS = 3_000;

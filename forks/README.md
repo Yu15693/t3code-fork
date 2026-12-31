@@ -53,6 +53,7 @@ Spec 不记录某次构建的验证状态。源码检查写进提交说明，安
 | [子代理复用](specs/2026-11-19-子代理复用.md)                                     | 派发前查看已有子代理，由 Agent 每轮判断是延续原子线程还是新开委派                              |
 | [关闭浏览器访问时不注入提示词](specs/2026-11-22-关闭浏览器访问时不注入提示词.md) | 关闭 `enableAgentBrowserAccess` 后，各 Provider 均不注入 `preview_*` 提示词                    |
 | [Markdown 导出分享长图](specs/2026-11-29-markdown-导出分享长图.md)               | 新增原生 `markdown_to_image` MCP 工具，复用 `<ChatMarkdown />` 与无头 Chrome 导出高清 PNG 长图 |
+| [本地网关允许探测 Codex 额度](specs/2027-01-01-本地网关允许探测Codex额度.md)     | 当 Codex 通过本机 loopback 网关转发自有 OpenAI 登录时，仍允许探测并展示原生账号额度            |
 | [Antigravity 全附件纯路径](specs/2026-12-29-antigravity-全附件纯路径.md)         | Antigravity 提示词不再内联图片/音频/PDF/文本附件，统一传落盘路径由 `read_file` 按需读取        |
 
 ## 升级
